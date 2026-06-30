@@ -1,0 +1,75 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlserver"
+  url      = env("DATABASE_URL")
+}
+
+// Nota: SQL Server no soporta tipos ENUM nativos en Prisma.
+// Se usan campos String con validación en capa de servicio (Zod).
+// Valores posibles documentados por convención:
+//   estado:      "ACTIVO" | "INACTIVO"
+//   tipoPersona: "FISICA" | "JURIDICA"
+//   estadoDoc:   "PENDIENTE" | "PAGADO"
+//   rol:         "ADMINISTRADOR" | "OPERADOR"
+
+model Usuario {
+  id            Int      @id @default(autoincrement())
+  nombre        String   @db.NVarChar(150)
+  email         String   @unique @db.NVarChar(200)
+  passwordHash  String   @db.NVarChar(255)
+  rol           String   @default("OPERADOR") @db.NVarChar(20)
+  estado        String   @default("ACTIVO") @db.NVarChar(10)
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @updatedAt
+
+  @@map("usuarios")
+}
+
+model Concepto {
+  id            Int        @id @default(autoincrement())
+  descripcion   String     @db.NVarChar(200)
+  estado        String     @default("ACTIVO") @db.NVarChar(10)
+  creadoEn      DateTime   @default(now())
+  actualizadoEn DateTime   @updatedAt
+
+  documentos    Documento[]
+
+  @@map("conceptos")
+}
+
+model Proveedor {
+  id            Int        @id @default(autoincrement())
+  nombre        String     @db.NVarChar(200)
+  tipoPersona   String     @db.NVarChar(10)
+  documento     String     @unique @db.NVarChar(11)
+  balance       Decimal    @default(0) @db.Decimal(18, 2)
+  estado        String     @default("ACTIVO") @db.NVarChar(10)
+  creadoEn      DateTime   @default(now())
+  actualizadoEn DateTime   @updatedAt
+
+  documentosPagar Documento[]
+
+  @@map("proveedores")
+}
+
+model Documento {
+  id              Int      @id @default(autoincrement())
+  numeroDocumento String   @unique @db.NVarChar(50)
+  numeroFactura   String   @db.NVarChar(50)
+  fechaDocumento  DateTime @db.Date
+  monto           Decimal  @db.Decimal(18, 2)
+  fechaRegistro   DateTime @default(now())
+  estado          String   @default("PENDIENTE") @db.NVarChar(10)
+  actualizadoEn   DateTime @updatedAt
+
+  proveedorId     Int
+  proveedor       Proveedor @relation(fields: [proveedorId], references: [id])
+
+  conceptoId      Int
+  concepto        Concepto  @relation(fields: [conceptoId], references: [id])
+
+  @@map("documentos")
+}
