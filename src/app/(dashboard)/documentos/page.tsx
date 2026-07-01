@@ -26,6 +26,7 @@ export default async function DocumentosPage() {
           initialData={JSON.parse(JSON.stringify(documentos))}
           proveedores={JSON.parse(JSON.stringify(proveedores))}
           conceptos={JSON.parse(JSON.stringify(conceptos))}
+          userRole={session?.user.role ?? "OPERADOR"}
         />
       </main>
     </div>

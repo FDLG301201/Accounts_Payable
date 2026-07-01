@@ -69,6 +69,27 @@ export const documentoService = {
     });
   },
 
+  revertirAPendiente: async (id: number) => {
+    const doc = await documentoService.obtener(id);
+    if (doc.estado === "PENDIENTE") throw new Error("El documento ya está en estado pendiente");
+
+    return prisma.$transaction(async (tx) => {
+      const actualizado = await tx.documento.update({
+        where: { id },
+        data: { estado: "PENDIENTE" },
+        include: { proveedor: true, concepto: true },
+      });
+
+      // Al revertir, el balance del proveedor vuelve a aumentar
+      await tx.proveedor.update({
+        where: { id: doc.proveedorId },
+        data: { balance: { increment: Number(doc.monto) } },
+      });
+
+      return actualizado;
+    });
+  },
+
   kpis: async () => {
     const [totalPorPagar, documentosPendientes, montoPagadoMes, proveedoresActivos] = await Promise.all([
       documentoRepository.kpiTotalPorPagar(),

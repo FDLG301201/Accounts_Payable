@@ -1,12 +1,12 @@
 "use client";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Plus, Search, CheckCircle, Filter } from "lucide-react";
+import { Plus, Search, CheckCircle, Filter, RotateCcw, AlertTriangle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DocumentoForm } from "./documento-form";
 import { DocumentoInput } from "@/types/schemas";
@@ -26,26 +26,78 @@ interface Documento {
   concepto?: Concepto;
 }
 
+type AccionConfirmacion = "PAGAR" | "REVERTIR";
+
+interface ConfirmState {
+  open: boolean;
+  accion: AccionConfirmacion;
+  documento: Documento | null;
+}
+
 interface DocumentosTableProps {
   initialData: Documento[];
   proveedores: Proveedor[];
   conceptos: Concepto[];
+  userRole: string;
 }
 
-export function DocumentosTable({ initialData, proveedores, conceptos }: DocumentosTableProps) {
+export function DocumentosTable({ initialData, proveedores, conceptos, userRole }: DocumentosTableProps) {
+  const esAdmin = userRole === "ADMINISTRADOR";
   const [data, setData] = useState(initialData);
   const [search, setSearch] = useState("");
   const [filterEstado, setFilterEstado] = useState<string>("TODOS");
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [nuevoDialogOpen, setNuevoDialogOpen] = useState(false);
+  const [confirm, setConfirm] = useState<ConfirmState>({
+    open: false,
+    accion: "PAGAR",
+    documento: null,
+  });
+  const [loadingConfirm, setLoadingConfirm] = useState(false);
 
   const filtered = data.filter((d) => {
     const matchSearch =
       d.numeroDocumento.toLowerCase().includes(search.toLowerCase()) ||
       d.numeroFactura.toLowerCase().includes(search.toLowerCase()) ||
-      d.proveedor?.nombre.toLowerCase().includes(search.toLowerCase());
+      (d.proveedor?.nombre ?? "").toLowerCase().includes(search.toLowerCase());
     const matchEstado = filterEstado === "TODOS" || d.estado === filterEstado;
     return matchSearch && matchEstado;
   });
+
+  const abrirConfirmacion = (doc: Documento, accion: AccionConfirmacion) => {
+    setConfirm({ open: true, accion, documento: doc });
+  };
+
+  const ejecutarAccion = async () => {
+    if (!confirm.documento) return;
+    setLoadingConfirm(true);
+
+    const res = await fetch(`/api/documentos/${confirm.documento.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accion: confirm.accion }),
+    });
+    const json = await res.json();
+    setLoadingConfirm(false);
+
+    if (!res.ok) {
+      toast.error(json.error);
+      setConfirm({ open: false, accion: "PAGAR", documento: null });
+      return;
+    }
+
+    const nuevoEstado = confirm.accion === "PAGAR" ? "PAGADO" : "PENDIENTE";
+    setData((prev) =>
+      prev.map((d) => (d.id === confirm.documento!.id ? { ...d, estado: nuevoEstado } : d))
+    );
+
+    if (confirm.accion === "PAGAR") {
+      toast.success("Documento marcado como pagado. Balance del proveedor actualizado.");
+    } else {
+      toast.success("Documento revertido a Pendiente. Balance del proveedor restaurado.");
+    }
+
+    setConfirm({ open: false, accion: "PAGAR", documento: null });
+  };
 
   const handleSubmit = async (input: DocumentoInput) => {
     const res = await fetch("/api/documentos", {
@@ -57,19 +109,11 @@ export function DocumentosTable({ initialData, proveedores, conceptos }: Documen
     if (!res.ok) { toast.error(json.error); return; }
     setData((prev) => [json.data, ...prev]);
     toast.success("Documento registrado correctamente");
-    setDialogOpen(false);
-  };
-
-  const marcarPagado = async (id: number) => {
-    const res = await fetch(`/api/documentos/${id}`, { method: "PATCH" });
-    const json = await res.json();
-    if (!res.ok) { toast.error(json.error); return; }
-    setData((prev) => prev.map((d) => (d.id === id ? { ...d, estado: "PAGADO" } : d)));
-    toast.success("Documento marcado como pagado. Balance del proveedor actualizado.");
+    setNuevoDialogOpen(false);
   };
 
   const totalFiltrado = filtered.reduce((acc, d) => acc + Number(d.monto), 0);
-  const totalPendiente = filtered.filter(d => d.estado === "PENDIENTE").reduce((acc, d) => acc + Number(d.monto), 0);
+  const totalPendiente = filtered.filter((d) => d.estado === "PENDIENTE").reduce((acc, d) => acc + Number(d.monto), 0);
 
   return (
     <div className="space-y-4">
@@ -78,7 +122,12 @@ export function DocumentosTable({ initialData, proveedores, conceptos }: Documen
         <div className="flex gap-3 flex-wrap">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-            <Input placeholder="Buscar documento, factura, proveedor..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9 w-72" />
+            <Input
+              placeholder="Buscar documento, factura, proveedor..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-9 w-72"
+            />
           </div>
           <Select value={filterEstado} onValueChange={setFilterEstado}>
             <SelectTrigger className="w-40">
@@ -92,7 +141,7 @@ export function DocumentosTable({ initialData, proveedores, conceptos }: Documen
             </SelectContent>
           </Select>
         </div>
-        <Button onClick={() => setDialogOpen(true)}>
+        <Button onClick={() => setNuevoDialogOpen(true)}>
           <Plus className="h-4 w-4" /> Nuevo Documento
         </Button>
       </div>
@@ -111,6 +160,7 @@ export function DocumentosTable({ initialData, proveedores, conceptos }: Documen
         ))}
       </div>
 
+      {/* Tabla */}
       <div className="rounded-lg border bg-white shadow-sm">
         <Table>
           <TableHeader>
@@ -147,18 +197,29 @@ export function DocumentosTable({ initialData, proveedores, conceptos }: Documen
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    <div className="flex justify-end">
-                      {d.estado === "PENDIENTE" && (
+                    <div className="flex justify-end gap-1">
+                      {d.estado === "PENDIENTE" ? (
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => marcarPagado(d.id)}
+                          onClick={() => abrirConfirmacion(d, "PAGAR")}
                           className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 gap-1.5"
                         >
                           <CheckCircle className="h-4 w-4" />
                           Pagar
                         </Button>
-                      )}
+                      ) : esAdmin ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => abrirConfirmacion(d, "REVERTIR")}
+                          className="text-slate-500 hover:text-amber-600 hover:bg-amber-50 gap-1.5"
+                          title="Revertir a Pendiente"
+                        >
+                          <RotateCcw className="h-4 w-4" />
+                          Revertir
+                        </Button>
+                      ) : null}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -168,7 +229,90 @@ export function DocumentosTable({ initialData, proveedores, conceptos }: Documen
         </Table>
       </div>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      {/* Modal de confirmación */}
+      <Dialog
+        open={confirm.open}
+        onOpenChange={(open) => {
+          if (!loadingConfirm) setConfirm((c) => ({ ...c, open }));
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <div className="flex items-center gap-3 mb-1">
+              <div className={`h-10 w-10 rounded-full flex items-center justify-center ${
+                confirm.accion === "PAGAR" ? "bg-emerald-100" : "bg-amber-100"
+              }`}>
+                <AlertTriangle className={`h-5 w-5 ${
+                  confirm.accion === "PAGAR" ? "text-emerald-600" : "text-amber-600"
+                }`} />
+              </div>
+              <DialogTitle>
+                {confirm.accion === "PAGAR" ? "Confirmar Pago" : "Revertir a Pendiente"}
+              </DialogTitle>
+            </div>
+            <DialogDescription className="text-slate-600">
+              {confirm.accion === "PAGAR" ? (
+                <>
+                  ¿Está seguro que desea marcar este documento como <strong>Pagado</strong>?
+                  El balance del proveedor se reducirá en{" "}
+                  <strong className="text-emerald-700">{formatCurrency(confirm.documento?.monto ?? 0)}</strong>.
+                </>
+              ) : (
+                <>
+                  ¿Está seguro que desea revertir este documento a <strong>Pendiente</strong>?
+                  El balance del proveedor aumentará nuevamente en{" "}
+                  <strong className="text-amber-700">{formatCurrency(confirm.documento?.monto ?? 0)}</strong>.
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          {confirm.documento && (
+            <div className="rounded-lg bg-slate-50 border px-4 py-3 text-sm space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-500">N° Documento</span>
+                <span className="font-mono font-medium">{confirm.documento.numeroDocumento}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Proveedor</span>
+                <span className="font-medium truncate max-w-[180px]">{confirm.documento.proveedor?.nombre}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Monto</span>
+                <span className="font-bold text-slate-800">{formatCurrency(confirm.documento.monto)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Fecha</span>
+                <span>{formatDate(confirm.documento.fechaDocumento)}</span>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 mt-1">
+            <Button
+              variant="outline"
+              onClick={() => setConfirm({ open: false, accion: "PAGAR", documento: null })}
+              disabled={loadingConfirm}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant={confirm.accion === "PAGAR" ? "success" : "warning"}
+              onClick={ejecutarAccion}
+              disabled={loadingConfirm}
+            >
+              {loadingConfirm
+                ? "Procesando..."
+                : confirm.accion === "PAGAR"
+                ? "Sí, marcar como Pagado"
+                : "Sí, revertir a Pendiente"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal nuevo documento */}
+      <Dialog open={nuevoDialogOpen} onOpenChange={setNuevoDialogOpen}>
         <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>Registrar Documento por Pagar</DialogTitle>
@@ -177,7 +321,7 @@ export function DocumentosTable({ initialData, proveedores, conceptos }: Documen
             proveedores={proveedores}
             conceptos={conceptos}
             onSubmit={handleSubmit}
-            onCancel={() => setDialogOpen(false)}
+            onCancel={() => setNuevoDialogOpen(false)}
           />
         </DialogContent>
       </Dialog>
