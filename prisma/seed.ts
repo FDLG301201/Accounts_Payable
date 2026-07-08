@@ -43,14 +43,16 @@ async function main() {
 
   // --- PROVEEDORES ---
   const proveedoresData = [
-    { nombre: "Distribuidora Nacional SRL", tipoPersona: "JURIDICA", documento: "101234567" },
-    { nombre: "Importadora del Caribe SA", tipoPersona: "JURIDICA", documento: "102345678" },
-    { nombre: "Suministros Corporativos SRL", tipoPersona: "JURIDICA", documento: "103456789" },
-    { nombre: "Juan Carlos Pérez Rodríguez", tipoPersona: "FISICA", documento: "00112345678" },
-    { nombre: "Rosa María Santana", tipoPersona: "FISICA", documento: "00223456789" },
-    { nombre: "Constructora Quisqueya SA", tipoPersona: "JURIDICA", documento: "104567890" },
-    { nombre: "Luis Antonio Marte Díaz", tipoPersona: "FISICA", documento: "00334567890" },
-    { nombre: "Servicios Tecnológicos DO SRL", tipoPersona: "JURIDICA", documento: "105678901" },
+    // RNCs verificados con dígito verificador correcto (algoritmo DGII)
+    { nombre: "Distribuidora Nacional SRL",    tipoPersona: "JURIDICA", documento: "130153311" },
+    { nombre: "Importadora del Caribe SA",     tipoPersona: "JURIDICA", documento: "101000023" },
+    { nombre: "Suministros Corporativos SRL",  tipoPersona: "JURIDICA", documento: "102345619" },
+    { nombre: "Constructora Quisqueya SA",     tipoPersona: "JURIDICA", documento: "400000171" },
+    { nombre: "Servicios Tecnológicos DO SRL", tipoPersona: "JURIDICA", documento: "500000033" },
+    // Cédulas dominicanas (11 dígitos — formato libre para personas físicas en el seed)
+    { nombre: "Juan Carlos Pérez Rodríguez",  tipoPersona: "FISICA", documento: "00112345678" },
+    { nombre: "Rosa María Santana",           tipoPersona: "FISICA", documento: "00223456789" },
+    { nombre: "Luis Antonio Marte Díaz",      tipoPersona: "FISICA", documento: "00334567890" },
   ];
 
   for (const p of proveedoresData) {

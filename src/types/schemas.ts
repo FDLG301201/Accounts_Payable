@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validarRNC } from "@/lib/utils";
 
 export const loginSchema = z.object({
   email: z.string().email("Email inválido"),
@@ -13,7 +14,8 @@ const cedula = z
 const rnc = z
   .string()
   .length(9, "El RNC debe tener exactamente 9 dígitos")
-  .regex(/^\d{9}$/, "El RNC solo debe contener dígitos");
+  .regex(/^\d{9}$/, "El RNC solo debe contener dígitos")
+  .refine(validarRNC, "RNC inválido — dígito verificador incorrecto o primer dígito no permitido (debe iniciar con 1, 4 ó 5)");
 
 export const conceptoSchema = z.object({
   descripcion: z.string().min(3, "La descripción debe tener al menos 3 caracteres").max(200),
