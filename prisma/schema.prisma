@@ -65,6 +65,10 @@ model Documento {
   estado          String   @default("PENDIENTE") @db.NVarChar(10)
   actualizadoEn   DateTime @updatedAt
 
+  // Trazabilidad contable: número de asiento devuelto por el WS central.
+  asientoRegistroId Int?
+  asientoPagoId     Int?
+
   proveedorId     Int
   proveedor       Proveedor @relation(fields: [proveedorId], references: [id])
 

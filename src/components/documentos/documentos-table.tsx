@@ -24,6 +24,8 @@ interface Documento {
   estado: string;
   proveedor?: Proveedor;
   concepto?: Concepto;
+  asientoRegistroId?: number | null;
+  asientoPagoId?: number | null;
 }
 
 type AccionConfirmacion = "PAGAR" | "REVERTIR";
@@ -85,15 +87,18 @@ export function DocumentosTable({ initialData, proveedores, conceptos, userRole 
       return;
     }
 
-    const nuevoEstado = confirm.accion === "PAGAR" ? "PAGADO" : "PENDIENTE";
+    // El servidor devuelve el documento actualizado con su número de asiento.
     setData((prev) =>
-      prev.map((d) => (d.id === confirm.documento!.id ? { ...d, estado: nuevoEstado } : d))
+      prev.map((d) => (d.id === confirm.documento!.id ? { ...d, ...json.data } : d))
     );
 
+    const asiento = json.data?.asientoPagoId ?? json.data?.asientoRegistroId;
+    const sufijo = asiento ? ` Asiento contable #${asiento}.` : "";
+
     if (confirm.accion === "PAGAR") {
-      toast.success("Documento marcado como pagado. Balance del proveedor actualizado.");
+      toast.success(`Documento pagado. Balance actualizado.${sufijo}`);
     } else {
-      toast.success("Documento revertido a Pendiente. Balance del proveedor restaurado.");
+      toast.success(`Documento revertido a Pendiente. Balance restaurado.${sufijo}`);
     }
 
     setConfirm({ open: false, accion: "PAGAR", documento: null });
@@ -172,13 +177,14 @@ export function DocumentosTable({ initialData, proveedores, conceptos, userRole 
               <TableHead>Concepto</TableHead>
               <TableHead>Monto</TableHead>
               <TableHead>Estado</TableHead>
+              <TableHead>Asiento</TableHead>
               <TableHead className="text-right">Acciones</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filtered.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="text-center py-12 text-slate-400">
+                <TableCell colSpan={9} className="text-center py-12 text-slate-400">
                   No hay documentos que coincidan con los filtros.
                 </TableCell>
               </TableRow>
@@ -195,6 +201,23 @@ export function DocumentosTable({ initialData, proveedores, conceptos, userRole 
                     <Badge variant={d.estado === "PENDIENTE" ? "warning" : "success"}>
                       {d.estado === "PENDIENTE" ? "Pendiente" : "Pagado"}
                     </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-col gap-0.5 text-[11px] font-mono leading-tight">
+                      {d.asientoRegistroId ? (
+                        <span className="text-slate-500" title="Asiento de registro">
+                          R #{d.asientoRegistroId}
+                        </span>
+                      ) : null}
+                      {d.asientoPagoId ? (
+                        <span className="text-emerald-600" title="Asiento de pago">
+                          P #{d.asientoPagoId}
+                        </span>
+                      ) : null}
+                      {!d.asientoRegistroId && !d.asientoPagoId ? (
+                        <span className="text-slate-300">—</span>
+                      ) : null}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-1">

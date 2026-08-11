@@ -184,9 +184,14 @@ Abra [http://localhost:3000](http://localhost:3000) en el navegador.
 - Balances por proveedor (proveedores con deuda > 0).
 - **Exportación a Excel** (.xlsx) con formato profesional y totales.
 
-### 7. Gestión de Usuarios (solo Administrador)
+### 7. Asientos Contables
+- Consulta en vivo de los asientos generados por CxP en el sistema de contabilidad central.
+- Filtrado en el servidor por `auxiliarId=4`; reagrupa las líneas en asientos y verifica la partida doble.
+
+### 8. Gestión de Usuarios (solo Administrador)
 - CRUD de usuarios con rol y estado.
 - No permite inactivar el último administrador activo.
+- La **reversión de un pago** está restringida al rol ADMINISTRADOR (validado en cliente y servidor).
 
 ---
 
@@ -198,6 +203,84 @@ Abra [http://localhost:3000](http://localhost:3000) en el navegador.
 4. **Integridad referencial:** no se puede inactivar un proveedor o concepto con documentos asociados.
 5. **Proveedores/conceptos activos:** no se pueden registrar documentos para registros inactivos.
 6. **Moneda:** RD$ (pesos dominicanos). Fechas en formato DD/MM/YYYY.
+
+---
+
+## Integración con el Sistema de Contabilidad
+
+> 📄 **Documento detallado:** [`docs/INTEGRACION_CONTABILIDAD.md`](docs/INTEGRACION_CONTABILIDAD.md) — catálogos, evidencia de pruebas y preguntas de defensa.
+
+Este sistema opera como **auxiliar de Cuentas por Pagar (`auxiliarId = 4`)** frente al WS de contabilidad central. Cada operación que altera el balance de un proveedor genera automáticamente su asiento contable.
+
+### Endpoints consumidos
+
+| Método | Endpoint | Uso |
+|---|---|---|
+| `POST` | `/api/entradas` | Registrar el asiento contable |
+| `GET` | `/api/entradas?auxiliarId=4` | Consultar **solo** los asientos de CxP (módulo *Asientos Contables*) |
+| `GET` | `/api/cuentas` | Catálogo de cuentas (obtener los `cuentaId`) |
+| `GET` | `/api/auxiliares` | Catálogo de auxiliares (obtener el `auxiliarId`) |
+
+Base: `https://sistema-contabilidad.onrender.com` (configurable en `.env`).
+
+### Asientos que genera CxP
+
+Se usan únicamente las dos cuentas relevantes del catálogo central:
+
+| Evento en CxP | Débito | Crédito | Efecto |
+|---|---|---|---|
+| **Registrar documento** | `101` Caja General (id 1) | `201` Cuentas por Pagar (id 2) | Nace la obligación — el pasivo aumenta |
+| **Marcar como pagado** | `201` Cuentas por Pagar (id 2) | `101` Caja General (id 1) | Se salda la deuda — sale el efectivo |
+| **Revertir pago** | `101` Caja General (id 1) | `201` Cuentas por Pagar (id 2) | Contra-asiento que anula el pago |
+
+El WS recibe **una sola línea** por asiento y genera internamente las dos líneas contables.
+
+### Atomicidad: el asiento bloquea la operación
+
+El `POST /api/entradas` se ejecuta **dentro de la transacción de base de datos**. Si el WS de contabilidad rechaza el asiento o no responde:
+
+1. Se lanza una excepción.
+2. La transacción hace **rollback completo**.
+3. El documento **no** se registra/paga y el balance del proveedor **no** cambia.
+4. El usuario recibe el mensaje de error exacto que devolvió contabilidad.
+
+Esto garantiza que **nunca exista un movimiento en CxP sin su asiento contable correspondiente**.
+
+> **Cold start:** el servidor de contabilidad es gratuito y tarda ~50 s en despertar tras inactividad. Para no mantener bloqueos de SQL Server durante ese tiempo, el sistema hace un *ping* de calentamiento (`despertarServicio()`) **antes** de abrir la transacción. La primera operación del día puede tardar; las siguientes son inmediatas.
+
+### Trazabilidad
+
+La tabla `documentos` almacena `asientoRegistroId` y `asientoPagoId` con el `numeroAsiento` devuelto por el WS. La columna **Asiento** del listado los muestra como `R #12` (registro) y `P #13` (pago).
+
+### Módulo "Asientos Contables"
+
+La pantalla `/contabilidad` consulta `GET /api/entradas?auxiliarId=4` y muestra los asientos generados por este sistema:
+
+- El **filtrado ocurre en el servicio central**, no en el cliente: solo viajan por la red las líneas de CxP. Los asientos de Facturación, Nóminas y CxC nunca se descargan.
+- El WS devuelve **líneas** contables (dos por asiento, compartiendo `numeroAsiento`); el sistema las **reagrupa** en asientos con su cuenta de débito, cuenta de crédito y monto.
+- Verificación de **partida doble**: marca cada asiento como cuadrado (`débitos = créditos`) y totaliza cuántos están descuadrados.
+
+### Verificar la conexión
+
+Con sesión iniciada, visite:
+
+```
+http://localhost:3000/api/contabilidad
+```
+
+Devuelve el estado de la conexión, los catálogos completos y la configuración de cuentas en uso.
+
+### Configuración (`.env`)
+
+```env
+CONTABILIDAD_WS_URL="https://sistema-contabilidad.onrender.com"
+CONTABILIDAD_AUXILIAR_ID="4"    # CxP
+CONTABILIDAD_CUENTA_CAJA="1"    # 101 Caja General
+CONTABILIDAD_CUENTA_CXP="2"     # 201 Cuentas por Pagar
+CONTABILIDAD_TIMEOUT_MS="75000"
+```
+
+Cambiar de cuentas o de servidor **no requiere tocar código**.
 
 ---
 
@@ -218,6 +301,7 @@ AccountsPayable/
 │   │   │   ├── proveedores/
 │   │   │   ├── documentos/
 │   │   │   ├── reportes/
+│   │   │   ├── contabilidad/   # Consulta de asientos contables
 │   │   │   └── usuarios/
 │   │   └── api/                # Route handlers REST (CONTROLLER)
 │   │       ├── conceptos/
@@ -225,6 +309,7 @@ AccountsPayable/
 │   │       ├── documentos/
 │   │       ├── usuarios/
 │   │       ├── dashboard/
+│   │       ├── contabilidad/   # Diagnóstico + consulta de asientos
 │   │       └── reportes/
 │   ├── components/             # Componentes React (VIEW)
 │   │   ├── ui/                 # shadcn/ui base components
@@ -233,11 +318,13 @@ AccountsPayable/
 │   │   ├── proveedores/
 │   │   ├── documentos/
 │   │   ├── reportes/
+│   │   ├── contabilidad/       # Vista de asientos contables
 │   │   └── usuarios/
 │   ├── lib/
 │   │   ├── auth.ts             # Configuración Auth.js
+│   │   ├── contabilidad.ts     # Cliente del WS de Contabilidad central
 │   │   ├── prisma.ts           # Cliente Prisma singleton
-│   │   └── utils.ts            # Utilidades (formatCurrency, formatDate)
+│   │   └── utils.ts            # Utilidades (formatCurrency, formatDate, validarRNC)
 │   ├── middleware.ts            # Protección de rutas (CONTROLLER)
 │   ├── server/
 │   │   ├── repositories/       # Acceso a datos (MODEL)

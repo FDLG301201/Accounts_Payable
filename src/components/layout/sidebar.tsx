@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  LayoutDashboard, FileText, Users, Tag, Receipt, BarChart3, LogOut, Building2,
+  LayoutDashboard, FileText, Users, Tag, Receipt, BarChart3, LogOut, Building2, BookOpen,
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ const navItems = [
   { href: "/proveedores", label: "Proveedores", icon: Building2 },
   { href: "/documentos", label: "Documentos", icon: FileText },
   { href: "/reportes", label: "Consultas y Reportes", icon: BarChart3 },
+  { href: "/contabilidad", label: "Asientos Contables", icon: BookOpen },
 ];
 
 const adminItems = [

@@ -2,6 +2,17 @@ import { prisma } from "@/lib/prisma";
 import { documentoRepository, DocumentoFiltros } from "@/server/repositories/documento.repository";
 import { proveedorRepository } from "@/server/repositories/proveedor.repository";
 import { documentoSchema } from "@/types/schemas";
+import { crearAsiento, despertarServicio, CUENTAS } from "@/lib/contabilidad";
+
+/**
+ * Opciones de la transacción interactiva de Prisma.
+ *
+ * El POST al WS de contabilidad ocurre DENTRO de la transacción para garantizar
+ * atomicidad: si el asiento falla, se revierten el documento y el balance.
+ * Por eso el timeout es holgado (el servidor de contabilidad es gratuito).
+ * El cold start se absorbe fuera de la transacción con `despertarServicio()`.
+ */
+const TX_OPTS = { timeout: 30_000, maxWait: 10_000 };
 
 export const documentoService = {
   listar: (filtros: DocumentoFiltros = {}) => documentoRepository.findAll(filtros),
@@ -26,6 +37,10 @@ export const documentoService = {
     if (!concepto) throw new Error("Concepto no encontrado");
     if (concepto.estado !== "ACTIVO") throw new Error("No se pueden registrar documentos para conceptos inactivos");
 
+    // Absorbe el cold start (~50s) ANTES de abrir la transacción, para no
+    // mantener bloqueos en SQL Server mientras el WS despierta.
+    await despertarServicio();
+
     return prisma.$transaction(async (tx) => {
       const documento = await tx.documento.create({
         data: {
@@ -37,7 +52,6 @@ export const documentoService = {
           conceptoId: data.conceptoId,
           estado: "PENDIENTE",
         },
-        include: { proveedor: true, concepto: true },
       });
 
       await tx.proveedor.update({
@@ -45,49 +59,88 @@ export const documentoService = {
         data: { balance: { increment: data.monto } },
       });
 
-      return documento;
-    });
+      // Asiento de registro: nace la obligación con el proveedor.
+      //   DÉBITO  101 Caja General
+      //   CRÉDITO 201 Cuentas por Pagar  (aumenta el pasivo)
+      // Si esto lanza, toda la transacción se revierte.
+      const asiento = await crearAsiento({
+        cuentaDebitoId: CUENTAS.CAJA_GENERAL,
+        cuentaCreditoId: CUENTAS.CUENTAS_POR_PAGAR,
+        descripcion: `Registro CxP ${data.numeroDocumento} - ${proveedor.nombre} (${concepto.descripcion})`,
+        monto: data.monto,
+      });
+
+      return tx.documento.update({
+        where: { id: documento.id },
+        data: { asientoRegistroId: asiento.numeroAsiento },
+        include: { proveedor: true, concepto: true },
+      });
+    }, TX_OPTS);
   },
 
   marcarPagado: async (id: number) => {
     const doc = await documentoService.obtener(id);
     if (doc.estado === "PAGADO") throw new Error("El documento ya está marcado como pagado");
 
+    await despertarServicio();
+
     return prisma.$transaction(async (tx) => {
-      const actualizado = await tx.documento.update({
-        where: { id },
-        data: { estado: "PAGADO" },
-        include: { proveedor: true, concepto: true },
-      });
+      await tx.documento.update({ where: { id }, data: { estado: "PAGADO" } });
 
       await tx.proveedor.update({
         where: { id: doc.proveedorId },
         data: { balance: { decrement: Number(doc.monto) } },
       });
 
-      return actualizado;
-    });
+      // Asiento de pago: se salda la obligación y sale el efectivo.
+      //   DÉBITO  201 Cuentas por Pagar  (disminuye el pasivo)
+      //   CRÉDITO 101 Caja General
+      const asiento = await crearAsiento({
+        cuentaDebitoId: CUENTAS.CUENTAS_POR_PAGAR,
+        cuentaCreditoId: CUENTAS.CAJA_GENERAL,
+        descripcion: `Pago CxP ${doc.numeroDocumento} - ${doc.proveedor.nombre}`,
+        monto: Number(doc.monto),
+      });
+
+      return tx.documento.update({
+        where: { id },
+        data: { asientoPagoId: asiento.numeroAsiento },
+        include: { proveedor: true, concepto: true },
+      });
+    }, TX_OPTS);
   },
 
   revertirAPendiente: async (id: number) => {
     const doc = await documentoService.obtener(id);
     if (doc.estado === "PENDIENTE") throw new Error("El documento ya está en estado pendiente");
 
-    return prisma.$transaction(async (tx) => {
-      const actualizado = await tx.documento.update({
-        where: { id },
-        data: { estado: "PENDIENTE" },
-        include: { proveedor: true, concepto: true },
-      });
+    await despertarServicio();
 
-      // Al revertir, el balance del proveedor vuelve a aumentar
+    return prisma.$transaction(async (tx) => {
+      await tx.documento.update({ where: { id }, data: { estado: "PENDIENTE" } });
+
+      // Al revertir, el balance del proveedor vuelve a aumentar.
       await tx.proveedor.update({
         where: { id: doc.proveedorId },
         data: { balance: { increment: Number(doc.monto) } },
       });
 
-      return actualizado;
-    });
+      // Asiento de reversión: contra-asiento que anula el pago.
+      //   DÉBITO  101 Caja General        (regresa el efectivo)
+      //   CRÉDITO 201 Cuentas por Pagar   (renace el pasivo)
+      const asiento = await crearAsiento({
+        cuentaDebitoId: CUENTAS.CAJA_GENERAL,
+        cuentaCreditoId: CUENTAS.CUENTAS_POR_PAGAR,
+        descripcion: `Reversion pago CxP ${doc.numeroDocumento} - ${doc.proveedor.nombre}`,
+        monto: Number(doc.monto),
+      });
+
+      return tx.documento.update({
+        where: { id },
+        data: { asientoPagoId: null, asientoRegistroId: asiento.numeroAsiento },
+        include: { proveedor: true, concepto: true },
+      });
+    }, TX_OPTS);
   },
 
   kpis: async () => {
